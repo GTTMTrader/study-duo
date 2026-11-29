@@ -8,7 +8,7 @@ import { deviceLabel } from './device.js';
 import { SKINS, getSkin, setSkin } from './skin.js';
 import { createSolo } from './solo.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const $app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const isDemo = !firebaseConfig.apiKey;
@@ -68,6 +68,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const S = () => store.state;
 const meId = () => S().user?.uid;
 const friendId = () => Object.keys(S().members || {}).find((k) => k !== meId()) || null;
+// 이름 줄이기: 이모지가 반쪽으로 잘려 깨지지 않게 글자(그래핌) 단위로 자름
+function shortName(n, max = 4) {
+  n = String(n || '').trim();
+  const g = typeof Intl !== 'undefined' && Intl.Segmenter ? [...new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(n)].map((x) => x.segment) : Array.from(n);
+  return g.length <= max ? n : g.slice(0, max).join('').trim();
+}
 const myName = () => S().members?.[meId()]?.name || '나';
 const friendName = () => {
   const f = friendId();
@@ -381,7 +387,7 @@ function renderProgress() {
     const theirs = S().progress[fr]?.concept?.[ch.no] || [];
     body = n
       ? `<div class="mini-progress"><div><span class="c-me">● ${esc(myName())}</span><b>${conceptDone(me, ch.no)} / ${n}</b></div><div><span class="c-fr">● ${esc(friendName())}</span><b>${conceptDone(fr, ch.no)} / ${n}</b></div></div>
-        <div class="listhead"><span>학습 항목</span><span>${esc(myName().slice(0, 3))}</span><span>${esc(friendName().slice(0, 3))}</span></div>
+        <div class="listhead"><span>학습 항목</span><span>${esc(shortName(myName()))}</span><span>${esc(shortName(friendName()))}</span></div>
         ${ch.topics.map((t, i) => `<div class="topic"><div><span class="num">${i + 1}.</span>${esc(t)}</div>
           <button class="check ${mine.includes(i) ? 'on' : ''}" data-action="p-concept" data-i="${i}" aria-label="${esc(t)} 완료">${`<span>${mine.includes(i) ? ICONS.check : ''}</span>`}</button>
           <span class="check fr ${theirs.includes(i) ? 'on' : ''}">${theirs.includes(i) ? ICONS.check : ''}</span></div>`).join('')}`
@@ -396,7 +402,7 @@ function renderProgress() {
       <button class="check ${mw[key] ? 'on' : ''}" data-action="p-wb" data-key="${key}" aria-label="${label}"><span>${mw[key] ? ICONS.check : ''}</span></button>
       <span class="check fr ${fw[key] ? 'on' : ''}">${fw[key] ? ICONS.check : ''}</span></div>`;
     body = `<div class="mini-progress"><div><span class="c-me">● ${esc(myName())}</span><b>${cnt(mw)} / 2</b></div><div><span class="c-fr">● ${esc(friendName())}</span><b>${cnt(fw)} / 2</b></div></div>
-      <div class="listhead"><span>문제집</span><span>${esc(myName().slice(0, 3))}</span><span>${esc(friendName().slice(0, 3))}</span></div>
+      <div class="listhead"><span>문제집</span><span>${esc(shortName(myName()))}</span><span>${esc(shortName(friendName()))}</span></div>
       ${row('solved', '풀이 완료')}${row('wrong', '오답 정리')}
       <div class="practice-hint"><b>문제집은 간단하게.</b><span>풀이 완료 · 오답 정리 완료만 체크</span></div>`;
   }
@@ -515,7 +521,7 @@ function renderQuiz() {
     body = `<div class="qlist">${Array.from({ length: N }, (_, i) => {
       const q = qOf(me, ch.no, i);
       const a = ansOf(fr, q);
-      const st = !q ? '' : !a ? '<span class="qstat todo">안 풂</span>' : a.correct ? `<span class="qstat ok">${esc(friendName().slice(0, 3))} ✓</span>` : `<span class="qstat bad">${esc(friendName().slice(0, 3))} ✗</span>`;
+      const st = !q ? '' : !a ? '<span class="qstat todo">안 풂</span>' : a.correct ? `<span class="qstat ok">${esc(shortName(friendName()))} ✓</span>` : `<span class="qstat bad">${esc(shortName(friendName()))} ✗</span>`;
       return `<button class="qrow ${q ? '' : 'new'}" data-action="q-edit" data-slot="${i}"><span class="qno">Q${i + 1}</span><span class="qtext">${q ? esc(q.text) : '+ 문제 만들기'}</span>${st}</button>`;
     }).join('')}</div>
     <div class="practice-hint"><b>5지선다 · 챕터당 ${N}문제.</b><span>저장하면 ${esc(friendName())} 폰에 바로 떠요. 상대 결과(✓/✗)도 여기서 보여요.</span></div>`;
