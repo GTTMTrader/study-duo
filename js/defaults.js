@@ -35,10 +35,19 @@ export const PRACTICE_COUNT = 10; // 챕터당 연습문제 수
 export const SCHEMA = 2;           // 2: 챕터별 시작·끝 날짜
 
 // 날짜가 없는 챕터는 앞 챕터 다음 주(월~일)로 자동 배치
-export function fillChapterDates(chapters, curriculumStart) {
+// rests: 휴식 주 [{start,end}] — 날짜 없는 챕터를 놓을 때 휴식 기간은 건너뜀
+export function fillChapterDates(chapters, curriculumStart, rests = []) {
   let next = curriculumStart;
+  const skipRest = (d) => {
+    for (let k = 0; k < 20; k++) {
+      const r = rests.find((x) => x.start <= d && d <= x.end);
+      if (!r) return d;
+      d = addDays(r.end, 1);
+    }
+    return d;
+  };
   return chapters.map((c) => {
-    const start = c.start || next;
+    const start = c.start || skipRest(next);
     const end = c.end && c.end >= start ? c.end : addDays(start, 6);
     next = addDays(end, 1);
     return { ...c, start, end };

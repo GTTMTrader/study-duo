@@ -8,7 +8,7 @@ import { deviceLabel } from './device.js';
 import { SKINS, getSkin, setSkin } from './skin.js';
 import { createSolo } from './solo.js';
 
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 const $app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const isDemo = !firebaseConfig.apiKey;
@@ -83,10 +83,22 @@ let _chMemo = { room: null, list: [] };
 const chapters = () => {
   const r = S().room;
   if (!r) return [];
-  if (_chMemo.room !== r) _chMemo = { room: r, list: fillChapterDates(r.chapters || [], r.curriculumStart) };
+  if (_chMemo.room !== r) _chMemo = { room: r, list: fillChapterDates(r.chapters || [], r.curriculumStart, r.rests || []) };
   return _chMemo.list;
 };
 const chapterByNo = (no) => chapters().find((c) => c.no === Number(no));
+// 휴식 주
+const rests = () => (S().room?.rests || []).filter((x) => x?.start && x?.end).slice().sort((a, b) => (a.start < b.start ? -1 : 1));
+const restOn = (d) => rests().find((x) => x.start <= d && d <= x.end);
+// 챕터 칩 줄: 챕터 사이에 휴식 칩을 날짜 순서로 끼워 넣음
+function chipRow(chapterBtn) {
+  const today = todayKST();
+  const items = [...chapters().map((c) => ({ at: c.start, html: chapterBtn(c) })), ...rests().map((x) => ({
+    at: x.start,
+    html: `<button class="weekitem rest ${x.start <= today && today <= x.end ? 'now' : ''}" data-action="rest-edit" data-start="${x.start}"><span class="rest-ico">쉼</span><small>휴식</small><em>${shortDate(x.start)}–${shortDate(x.end)}</em></button>`,
+  }))];
+  return items.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map((x) => x.html).join('');
+}
 
 function activeElapsed(a, now = nowMs()) {
   if (!a) return 0;
@@ -123,6 +135,8 @@ function phaseNow() {
   const idx = chs.findIndex((c) => c.start <= today && today <= c.end);
   if (idx >= 0) return { kind: 'week', dExam, week: idx + 1 };
   const nextIdx = chs.findIndex((c) => c.start > today);
+  const rest = restOn(today);
+  if (rest && nextIdx >= 0) return { kind: 'rest', dExam, week: nextIdx + 1, rest, daysToStart: daysBetween(today, chs[nextIdx].start) };
   if (nextIdx === 0) return { kind: 'before', dExam, week: 1, daysToStart: daysBetween(today, chs[0].start) };
   if (nextIdx > 0) return { kind: 'week', dExam, week: nextIdx }; // 챕터 사이 빈 날 → 직전 챕터
   return { kind: 'review', dExam };
@@ -145,7 +159,7 @@ function maybeMigrate() {
 }
 function currentChapterNo() {
   const p = phaseNow();
-  if (p.kind === 'week' || p.kind === 'before') return chapters()[(p.week || 1) - 1]?.no ?? chapters()[0]?.no;
+  if (p.kind === 'week' || p.kind === 'before' || p.kind === 'rest') return chapters()[(p.week || 1) - 1]?.no ?? chapters()[0]?.no;
   return null;
 }
 
@@ -220,6 +234,10 @@ function renderHome() {
     const ch = chapters()[(p.week || 1) - 1];
     pillText = p.kind === 'before' ? `시작 D-${p.daysToStart}` : `WEEK ${String(p.week).padStart(2, '0')}`;
     if (ch) metaText = `${esc(ch.title)}${ch.pages ? ` <span style="color:var(--faint);padding:0 5px">·</span> ${esc(ch.pages)}` : ''}`;
+  } else if (p.kind === 'rest') {
+    const ch = chapters()[(p.week || 1) - 1];
+    pillText = '휴식 주';
+    metaText = ch ? `다음 · ${esc(ch.title)} <span style="color:var(--faint);padding:0 5px">·</span> ${shortDate(ch.start)}부터` : '푹 쉬어요';
   } else if (p.kind === 'review') {
     pillText = '최종 복습 기간';
     metaText = `시험까지 ${p.dExam}일`;
@@ -232,7 +250,7 @@ function renderHome() {
   }
 
   // 이번 주 챕터 (복습 기간·시험 이후엔 전체)
-  const weekCh = p.kind === 'week' || p.kind === 'before' ? chapters()[(p.week || 1) - 1] : null;
+  const weekCh = p.kind === 'week' || p.kind === 'before' || p.kind === 'rest' ? chapters()[(p.week || 1) - 1] : null;
   const chs = weekCh ? [weekCh] : chapters();
   const tally = (uid, other) => chs.reduce((t, c) => {
     const st = quizStats(uid, other, c.no);
@@ -375,9 +393,7 @@ function renderProgress() {
   const cur = currentChapterNo();
   if (ui.progCh == null || !chapterByNo(ui.progCh)) ui.progCh = cur ?? chapters()[0]?.no;
   const ch = chapterByNo(ui.progCh);
-  const chips = chapters()
-    .map((c) => `<button class="weekitem ${c.no === ui.progCh ? 'selected' : ''} ${c.no === cur ? 'now' : ''}" data-action="p-ch" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(c.title)}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`)
-    .join('');
+  const chips = chipRow((c) => `<button class="weekitem ${c.no === ui.progCh ? 'selected' : ''} ${c.no === cur ? 'now' : ''}" data-action="p-ch" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(c.title)}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`);
   if (!ch) return `${head('KEEP GOING', '학습 진도')}<div class="card empty-note">챕터가 없어요. 설정에서 입력해 주세요.</div>`;
 
   let body;
@@ -467,9 +483,7 @@ function unsolvedCount(chNo = null) {
 
 function chipsHTML(sel, action) {
   const cur = currentChapterNo();
-  return `<div class="week-scroll" id="chips">${chapters()
-    .map((c) => `<button class="weekitem ${c.no === sel ? 'selected' : ''} ${c.no === cur ? 'now' : ''}" data-action="${action}" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(c.title)}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`)
-    .join('')}</div>`;
+  return `<div class="week-scroll" id="chips">${chipRow((c) => `<button class="weekitem ${c.no === sel ? 'selected' : ''} ${c.no === cur ? 'now' : ''}" data-action="${action}" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(c.title)}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`)}</div>`;
 }
 
 function quizStats(uid, other, chNo) {
@@ -677,7 +691,8 @@ function openChapterDates(chNo) {
     </div>
     <label class="check-row"><input type="checkbox" id="d-shift" ${idx < chs.length - 1 ? 'checked' : 'disabled'}> 뒤 챕터들도 같이 밀기/당기기</label>
     <div class="hint">기본은 월요일 시작 · 일요일 끝 (1주). 시작을 바꾸면 끝은 6일 뒤로 맞춰져요.</div>
-    <div class="confirm-row" style="margin-top:16px"><button class="btn-line" data-e="cancel">취소</button><button class="btn-block" data-e="save">저장</button></div>
+    <button class="btn-line subtle" data-e="rest" style="margin-top:12px;width:100%">☕ 이 챕터 앞에 휴식 1주 넣기 (뒤로 1주씩 밀기)</button>
+    <div class="confirm-row" style="margin-top:12px"><button class="btn-line" data-e="cancel">취소</button><button class="btn-block" data-e="save">저장</button></div>
   </div>`;
   document.body.appendChild(wrap);
   const $s = wrap.querySelector('#d-start'), $e = wrap.querySelector('#d-end');
@@ -690,6 +705,14 @@ function openChapterDates(chNo) {
     if (e.target === wrap) return close();
     const act = e.target.closest('[data-e]')?.dataset.e;
     if (act === 'cancel') return close();
+    if (act === 'rest') {
+      try {
+        await insertRestBefore(idx);
+        close();
+        toast(`휴식 주를 넣고 Ch${ch.no}부터 1주씩 밀었어요`);
+      } catch (err) { handleError(err); }
+      return;
+    }
     if (act !== 'save') return;
     const start = $s.value, end = $e.value;
     if (!start || !end) return toast('날짜를 입력해 주세요');
@@ -700,12 +723,73 @@ function openChapterDates(chNo) {
       if (i > idx && shift) return { ...c, start: addDays(c.start, shift), end: addDays(c.end, shift) };
       return c;
     });
+    const nextRests = shift ? rests().map((x) => (x.start > ch.end ? { ...x, start: addDays(x.start, shift), end: addDays(x.end, shift) } : x)) : null;
     try {
-      await store.updateRoom({ chapters: next });
+      await store.updateRoom(nextRests ? { chapters: next, rests: nextRests } : { chapters: next });
       close();
       toast('날짜를 저장했어요');
     } catch (err) { handleError(err); }
   });
+}
+
+// 휴식 주 넣기: idx 챕터 시작 주를 휴식으로, 그 챕터부터 뒤로 1주씩 밀기
+async function insertRestBefore(idx) {
+  const chs = chapters();
+  const ch = chs[idx];
+  const rest = { start: ch.start, end: addDays(ch.start, 6) };
+  const next = chs.map((c, i) => (i >= idx ? { ...c, start: addDays(c.start, 7), end: addDays(c.end, 7) } : c));
+  const rs = rests().map((x) => (x.start >= ch.start ? { ...x, start: addDays(x.start, 7), end: addDays(x.end, 7) } : x));
+  await store.updateRoom({ chapters: next, rests: [...rs, rest] });
+}
+// 휴식 칩 눌렀을 때: 빼기(뒤 챕터 1주 당기기) / 표시만 지우기
+function openRestEdit(start) {
+  const x = rests().find((r) => r.start === start);
+  if (!x) return;
+  const len = daysBetween(x.start, x.end) + 1;
+  const wrap = document.createElement('div');
+  wrap.className = 'confirm-back';
+  const unlock = lockBackground(wrap);
+  const close = () => { wrap.remove(); unlock(); };
+  wrap.innerHTML = `<div class="confirm-box edit-box" role="dialog" aria-label="휴식 주">
+    <b>☕ 휴식 주</b>
+    <p>${mdw(x.start)} ~ ${mdw(x.end)}</p>
+    <button class="btn-line" data-e="pull" style="width:100%;margin-top:6px">휴식 빼고 뒤 챕터 ${len === 7 ? '1주' : `${len}일`} 당기기</button>
+    <button class="btn-line subtle" data-e="del" style="width:100%;margin-top:8px">휴식 표시만 지우기 (날짜 그대로)</button>
+    <div class="confirm-row" style="margin-top:12px"><button class="btn-block" data-e="cancel">닫기</button></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  wrap.addEventListener('click', async (e) => {
+    if (e.target === wrap) return close();
+    const act = e.target.closest('[data-e]')?.dataset.e;
+    if (act === 'cancel') return close();
+    if (act !== 'pull' && act !== 'del') return;
+    const others = rests().filter((r) => r.start !== x.start);
+    try {
+      if (act === 'del') await store.updateRoom({ rests: others });
+      else {
+        const chs = chapters().map((c) => (c.start > x.end ? { ...c, start: addDays(c.start, -len), end: addDays(c.end, -len) } : c));
+        await store.updateRoom({ chapters: chs, rests: others.map((r) => (r.start > x.end ? { ...r, start: addDays(r.start, -len), end: addDays(r.end, -len) } : r)) });
+      }
+      close();
+      toast(act === 'del' ? '휴식 표시를 지웠어요' : '휴식을 빼고 1주씩 당겼어요');
+    } catch (err) { handleError(err); }
+  });
+}
+// 1회 반영: 12/7–12/13 휴식 → 그 주에 있던 챕터부터 1주씩 뒤로 (세인 요청 2026-12-14)
+let restFixing = false;
+function maybeRestFix() {
+  const r = S().room;
+  if (!r || restFixing || r.restFix1 || (r.schema || 1) < SCHEMA || !(r.chapters || []).length) return;
+  const REST = { start: '2026-12-07', end: '2026-12-13' };
+  const rs = rests();
+  const has = rs.some((x) => x.start === REST.start);
+  const chs = chapters();
+  const hit = !has && chs.some((c) => c.start === REST.start);
+  const next = hit ? chs.map((c) => (c.start >= REST.start ? { ...c, start: addDays(c.start, 7), end: addDays(c.end, 7) } : c)) : chs;
+  restFixing = true;
+  store.updateRoom({ chapters: next, rests: has ? rs : [...rs, REST], restFix1: true })
+    .catch(handleError)
+    .finally(() => { restFixing = false; });
 }
 
 // ───────────────── 기록 ─────────────────
@@ -775,9 +859,11 @@ function renderCalendar(me, fr, today) {
   for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) {
     const inMonth = d.slice(0, 7) === ui.calMonth;
     const es = entries(d);
-    const cls = ['cal-cell', inMonth ? '' : 'out', d === today ? 'today' : '', d === ui.calSel ? 'sel' : '', d === examDate ? 'exam' : '', weekdayIdx(d) >= 5 ? 'wkend' : ''].join(' ');
+    const rs = restOn(d);
+    const cls = ['cal-cell', inMonth ? '' : 'out', d === today ? 'today' : '', d === ui.calSel ? 'sel' : '', d === examDate ? 'exam' : '', weekdayIdx(d) >= 5 ? 'wkend' : '', rs ? 'rest' : ''].join(' ');
     cells += `<button class="${cls}" data-action="cal-day" data-date="${d}">
       <span class="cal-num">${Number(d.slice(8))}</span>
+      ${rs && (d === rs.start || weekdayIdx(d) === 0) ? '<span class="cal-rest">휴식</span>' : ''}
       ${d === examDate ? '<span class="cal-exam">시험</span>' : ''}
       ${es.slice(0, 2).map((e) => `<span class="cal-tag"><span class="cal-chno">Ch${e.chapter}<span class="cal-who">${e.me ? '<b class="me"></b>' : ''}${e.fr ? '<b class="fr"></b>' : ''}</span></span><span class="cal-title">${esc(chapterByNo(e.chapter)?.title || '')}</span></span>`).join('')}
       ${es.length > 2 ? `<span class="cal-more">+${es.length - 2}</span>` : ''}
@@ -1029,7 +1115,7 @@ function openSettings() {
     const chs = fillChapterDates(parsed.map((c) => {
       const old = chapters().find((o) => o.no === c.no);
       return restart || !old ? c : { ...c, start: old.start, end: old.end };
-    }), curriculumStart);
+    }), curriculumStart, rests());
     if (!examDate || !curriculumStart) return toast('날짜를 입력해 주세요');
     if (!chs.length) return toast('챕터를 최소 1개 입력해 주세요');
     if (new Set(chs.map((c) => c.no)).size !== chs.length) return toast('챕터 번호가 겹쳐요');
@@ -1136,7 +1222,7 @@ function buildBackup() {
     version: 1,
     exportedAt: new Date().toISOString(),
     exportedBy: { uid: meId(), email: st.user?.email || '', name: myName() },
-    room: { examDate: r.examDate, curriculumStart: r.curriculumStart, chapters: chapters(), schema: r.schema || SCHEMA },
+    room: { examDate: r.examDate, curriculumStart: r.curriculumStart, chapters: chapters(), rests: rests(), schema: r.schema || SCHEMA },
     members: strip(st.members),
     progress: strip(st.progress),
     questions: strip(st.questions || {}),
@@ -1211,7 +1297,7 @@ async function restoreFromFile(file) {
     .map((s) => ({ ...s, uid: me, id: `${me}_${s.startAt}` }));
   const progress = b.progress?.[oldMe] || null;
   const name = members[oldMe]?.name ?? null;
-  const room = b.room ? { examDate: b.room.examDate, curriculumStart: b.room.curriculumStart, chapters: b.room.chapters, schema: b.room.schema || SCHEMA } : null;
+  const room = b.room ? { examDate: b.room.examDate, curriculumStart: b.room.curriculumStart, chapters: b.room.chapters, ...(b.room.rests ? { rests: b.room.rests } : {}), schema: b.room.schema || SCHEMA } : null;
   const t = Date.parse(b.exportedAt || '');
   const when = t ? new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') : '';
 
@@ -1288,6 +1374,7 @@ function render() {
   if (!st.user) { if (lastShell !== 'login') { lastShell = 'login'; renderLogin(); } return; }
   if (!st.roomLoaded || !st.room) { $app.innerHTML = '<div class="boot">데이터 연결 중…</div>'; lastShell = 'boot'; return; }
   maybeMigrate();
+  maybeRestFix();
   lastShell = 'app';
 
   const chipsScroll = document.getElementById('chips')?.scrollLeft;
@@ -1407,6 +1494,9 @@ $app.addEventListener('click', async (e) => {
         break;
       case 'p-ch':
         ui.progCh = Number(el.dataset.ch); render();
+        break;
+      case 'rest-edit':
+        openRestEdit(el.dataset.start);
         break;
       case 'go-quiz':
         ui.tab = 'quiz'; ui.quizTab = el.dataset.qtab || 'solve'; ui.quizSolve = null; ui.quizJust = null;
