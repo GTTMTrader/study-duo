@@ -791,8 +791,10 @@ input[type='date'].field::-webkit-date-and-time-value, input[type='time'].field:
 .review-entry .arrow { grid-row: 1 / span 2; grid-column: 2; font-size: 22px; color: #eef56b; }
 
 /* 휴식 주 */
-.weekitem.rest { background: transparent; border-style: dashed; color: var(--muted); }
-.weekitem.rest .rest-ico { font-size: 19px; font-weight: 800; letter-spacing: -.5px; }
-.weekitem.rest.now { border-color: var(--me); color: var(--me); background: var(--me-softer); }
-.cal-cell.rest { background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--muted) 9%, transparent) 6px 7px); }
-.cal-rest { display: block; font-size: 9.5px; font-weight: 800; color: var(--muted); margin-top: 2px; letter-spacing: -.2px; }
+.weekitem.rest { --rest: #E39A2D; background: color-mix(in srgb, var(--rest) 13%, var(--card)); border-color: color-mix(in srgb, var(--rest) 45%, transparent); color: color-mix(in srgb, var(--rest) 78%, #000); }
+.weekitem.rest { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.weekitem.rest .rest-ico { display: block; font-size: 17px; font-weight: 800; letter-spacing: -.4px; }
+.weekitem.rest.now { background: var(--rest); border-color: var(--rest); color: #fff; }
+.weekitem.rest.now::after { display: none; }
+.cal-cell.rest { background: color-mix(in srgb, #E39A2D 10%, var(--card)); }
+.cal-rest { display: block; font-size: 9.5px; font-weight: 800; color: color-mix(in srgb, #E39A2D 80%, #000); margin-top: 2px; letter-spacing: -.2px; }

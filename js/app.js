@@ -8,7 +8,7 @@ import { deviceLabel } from './device.js';
 import { SKINS, getSkin, setSkin } from './skin.js';
 import { createSolo } from './solo.js';
 
-const VERSION = '1.7.2';
+const VERSION = '1.7.3';
 const $app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const isDemo = !firebaseConfig.apiKey;
@@ -95,7 +95,7 @@ function chipRow(chapterBtn) {
   const today = todayKST();
   const items = [...chapters().map((c) => ({ at: c.start, html: chapterBtn(c) })), ...rests().map((x) => ({
     at: x.start,
-    html: `<button class="weekitem rest ${x.start <= today && today <= x.end ? 'now' : ''}" data-action="rest-edit" data-start="${x.start}"><span class="rest-ico">쉼</span><small>휴식</small><em>${shortDate(x.start)}–${shortDate(x.end)}</em></button>`,
+    html: `<button class="weekitem rest ${x.start <= today && today <= x.end ? 'now' : ''}" data-action="rest-edit" data-start="${x.start}"><span class="rest-ico">휴식</span><em>${shortDate(x.start)}–${shortDate(x.end)}</em></button>`,
   }))];
   return items.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map((x) => x.html).join('');
 }
