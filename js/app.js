@@ -8,7 +8,7 @@ import { deviceLabel } from './device.js';
 import { SKINS, getSkin, setSkin } from './skin.js';
 import { createSolo } from './solo.js';
 
-const VERSION = '1.7.3';
+const VERSION = '1.7.4';
 const $app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const isDemo = !firebaseConfig.apiKey;
@@ -792,6 +792,28 @@ function maybeRestFix() {
     .finally(() => { restFixing = false; });
 }
 
+// 1회 반영(2026-12-21 세인 요청): 수분 챕터 + 그 다음 챕터를 둘 다 지난주(12/14–12/20)에 한 걸로,
+// 이번 주(12/21~)부터 그 다음 챕터(비만) 시작 → 뒤 챕터들 1주씩 당기기
+let fix2ing = false;
+function maybeChapterFix2() {
+  const r = S().room;
+  if (!r || fix2ing || r.chFix2 || !r.restFix1 || !(r.chapters || []).length) return;
+  const chs = chapters();
+  let i = chs.findIndex((c) => /수분/.test(c.title || ''));
+  if (i < 0) i = chs.findIndex((c) => c.start === '2026-12-14');
+  const ok = i >= 0 && chs[i].start === '2026-12-14' && chs[i + 1]?.start === '2026-12-21';
+  const next = ok ? chs.map((c, k) => {
+    if (k === i + 1) return { ...c, start: chs[i].start, end: chs[i].end };
+    if (k > i + 1) return { ...c, start: addDays(c.start, -7), end: addDays(c.end, -7) };
+    return c;
+  }) : chs;
+  const rs = ok ? rests().map((x) => (x.start > '2026-12-20' ? { ...x, start: addDays(x.start, -7), end: addDays(x.end, -7) } : x)) : rests();
+  fix2ing = true;
+  store.updateRoom({ chapters: next, rests: rs, chFix2: true })
+    .catch(handleError)
+    .finally(() => { fix2ing = false; });
+}
+
 // ───────────────── 기록 ─────────────────
 // 시간 없이: 챕터별 현황 + 달력(문제 만들기·풀기·진도 활동)
 function statsTabs() {
@@ -1375,6 +1397,7 @@ function render() {
   if (!st.roomLoaded || !st.room) { $app.innerHTML = '<div class="boot">데이터 연결 중…</div>'; lastShell = 'boot'; return; }
   maybeMigrate();
   maybeRestFix();
+  maybeChapterFix2();
   lastShell = 'app';
 
   const chipsScroll = document.getElementById('chips')?.scrollLeft;
