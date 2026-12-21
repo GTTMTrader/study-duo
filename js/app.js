@@ -8,7 +8,7 @@ import { deviceLabel } from './device.js';
 import { SKINS, getSkin, setSkin } from './skin.js';
 import { createSolo } from './solo.js';
 
-const VERSION = '1.7.4';
+const VERSION = '1.7.5';
 const $app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const isDemo = !firebaseConfig.apiKey;
@@ -90,10 +90,24 @@ const chapterByNo = (no) => chapters().find((c) => c.no === Number(no));
 // 휴식 주
 const rests = () => (S().room?.rests || []).filter((x) => x?.start && x?.end).slice().sort((a, b) => (a.start < b.start ? -1 : 1));
 const restOn = (d) => rests().find((x) => x.start <= d && d <= x.end);
-// 챕터 칩 줄: 챕터 사이에 휴식 칩을 날짜 순서로 끼워 넣음
-function chipRow(chapterBtn) {
+// 같은 주(시작·끝 같음)에 붙어 있는 챕터는 한 묶음으로 보여줌 (예: 07 + 08을 07에 한번에)
+const sameWeek = (a, b) => a && b && a.start === b.start && a.end === b.end;
+function groupOf(no) {
+  const chs = chapters();
+  const i = chs.findIndex((c) => c.no === Number(no));
+  if (i < 0) return [];
+  let a = i, b = i;
+  while (a > 0 && sameWeek(chs[a - 1], chs[i])) a--;
+  while (b < chs.length - 1 && sameWeek(chs[b + 1], chs[i])) b++;
+  return chs.slice(a, b + 1);
+}
+const leaderNo = (no) => groupOf(no)[0]?.no ?? no;
+const groupTitle = (g) => g.map((c) => c.title).join(' + ');
+// 챕터 칩 줄: 챕터 사이에 휴식 칩을 날짜 순서로 끼워 넣음. chapterBtn(c, group)
+function chipRow(chapterBtn, grouped = true) {
   const today = todayKST();
-  const items = [...chapters().map((c) => ({ at: c.start, html: chapterBtn(c) })), ...rests().map((x) => ({
+  const chs = chapters().filter((c, i, all) => !grouped || !sameWeek(all[i - 1], c));
+  const items = [...chs.map((c) => ({ at: c.start, html: chapterBtn(c, grouped ? groupOf(c.no) : [c]) })), ...rests().map((x) => ({
     at: x.start,
     html: `<button class="weekitem rest ${x.start <= today && today <= x.end ? 'now' : ''}" data-action="rest-edit" data-start="${x.start}"><span class="rest-ico">휴식</span><em>${shortDate(x.start)}–${shortDate(x.end)}</em></button>`,
   }))];
@@ -392,27 +406,36 @@ function renderProgress() {
   const fr = friendId();
   const cur = currentChapterNo();
   if (ui.progCh == null || !chapterByNo(ui.progCh)) ui.progCh = cur ?? chapters()[0]?.no;
+  ui.progCh = leaderNo(ui.progCh);
   const ch = chapterByNo(ui.progCh);
-  const chips = chipRow((c) => `<button class="weekitem ${c.no === ui.progCh ? 'selected' : ''} ${c.no === cur ? 'now' : ''}" data-action="p-ch" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(c.title)}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`);
+  const G = groupOf(ui.progCh);
+  const multi = G.length > 1;
+  const chips = chipRow((c, g) => `<button class="weekitem ${g.some((x) => x.no === ui.progCh) ? 'selected' : ''} ${g.some((x) => x.no === cur) ? 'now' : ''}" data-action="p-ch" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(groupTitle(g))}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`);
   if (!ch) return `${head('KEEP GOING', '학습 진도')}<div class="card empty-note">챕터가 없어요. 설정에서 입력해 주세요.</div>`;
 
   let body;
   if (ui.progBook === 'concept') {
-    const n = ch.topics.length;
-    const mine = S().progress[me]?.concept?.[ch.no] || [];
-    const theirs = S().progress[fr]?.concept?.[ch.no] || [];
+    const n = G.reduce((t, c) => t + c.topics.length, 0);
+    const doneOf = (uid) => G.reduce((t, c) => t + conceptDone(uid, c.no), 0);
+    const listOf = (c) => {
+      const mine = S().progress[me]?.concept?.[c.no] || [];
+      const theirs = S().progress[fr]?.concept?.[c.no] || [];
+      return c.topics.map((t, i) => `<div class="topic"><div><span class="num">${i + 1}.</span>${esc(t)}</div>
+          <button class="check ${mine.includes(i) ? 'on' : ''}" data-action="p-concept" data-ch="${c.no}" data-i="${i}" aria-label="${esc(t)} 완료">${`<span>${mine.includes(i) ? ICONS.check : ''}</span>`}</button>
+          <span class="check fr ${theirs.includes(i) ? 'on' : ''}">${theirs.includes(i) ? ICONS.check : ''}</span></div>`).join('');
+    };
     body = n
-      ? `<div class="mini-progress"><div><span class="c-me">● ${esc(myName())}</span><b>${conceptDone(me, ch.no)} / ${n}</b></div><div><span class="c-fr">● ${esc(friendName())}</span><b>${conceptDone(fr, ch.no)} / ${n}</b></div></div>
+      ? `<div class="mini-progress"><div><span class="c-me">● ${esc(myName())}</span><b>${doneOf(me)} / ${n}</b></div><div><span class="c-fr">● ${esc(friendName())}</span><b>${doneOf(fr)} / ${n}</b></div></div>
         <div class="listhead"><span>학습 항목</span><span>${esc(shortName(myName()))}</span><span>${esc(shortName(friendName()))}</span></div>
-        ${ch.topics.map((t, i) => `<div class="topic"><div><span class="num">${i + 1}.</span>${esc(t)}</div>
-          <button class="check ${mine.includes(i) ? 'on' : ''}" data-action="p-concept" data-i="${i}" aria-label="${esc(t)} 완료">${`<span>${mine.includes(i) ? ICONS.check : ''}</span>`}</button>
-          <span class="check fr ${theirs.includes(i) ? 'on' : ''}">${theirs.includes(i) ? ICONS.check : ''}</span></div>`).join('')}`
+        ${G.filter((c) => c.topics.length).map((c) => `${multi ? `<div class="topic-sub"><b>${esc(c.title)}</b>${c.pages ? `<span>${esc(c.pages)}</span>` : ''}</div>` : ''}${listOf(c)}`).join('')}`
       : `<div class="card empty-note" style="margin-top:14px">이 챕터의 단원 목록이 아직 없어요.<br>개념서 목차 사진 보고 <button class="linkish" data-action="open-settings">설정</button>에서 단원을 입력해 주세요.</div>`;
   } else if (ui.progBook === 'practice') {
     body = renderPractice(ch, me, fr);
   } else {
-    const mw = workbookOf(me, ch.no);
-    const fw = workbookOf(fr, ch.no);
+    // 묶음이면 묶인 챕터 모두 체크돼 있어야 체크로 표시, 누르면 같이 체크
+    const wbAll = (uid) => ({ solved: G.every((c) => workbookOf(uid, c.no).solved), wrong: G.every((c) => workbookOf(uid, c.no).wrong) });
+    const mw = wbAll(me);
+    const fw = wbAll(fr);
     const cnt = (w) => (w.solved ? 1 : 0) + (w.wrong ? 1 : 0);
     const row = (key, label) => `<div class="topic"><div>${label}</div>
       <button class="check ${mw[key] ? 'on' : ''}" data-action="p-wb" data-key="${key}" aria-label="${label}"><span>${mw[key] ? ICONS.check : ''}</span></button>
@@ -426,7 +449,7 @@ function renderProgress() {
   return `
   ${head('KEEP GOING', '학습 진도')}
   <div class="week-scroll" id="chips">${chips}</div>
-  <div class="row chap-head"><div><div class="chap-no">CHAPTER ${String(ch.no).padStart(2, '0')}</div><div class="chap-title">${esc(ch.title)}</div></div><div class="muted" style="font-size:13px">${esc(ch.pages)}</div></div>
+  <div class="row chap-head"><div><div class="chap-no">CHAPTER ${String(ch.no).padStart(2, '0')}</div><div class="chap-title">${multi ? G.map((c) => esc(c.title)).join('<span class="chap-plus">+</span>') : esc(ch.title)}</div></div>${multi ? '' : `<div class="muted" style="font-size:13px">${esc(ch.pages)}</div>`}</div>
   <button class="date-chip" data-action="p-dates" aria-label="챕터 날짜 수정">${mdw(ch.start)} ~ ${mdw(ch.end)}<span class="pen">✎ 수정</span></button>
   <div class="booktabs">${[['concept', '개념서'], ['workbook', '문제집'], ['practice', '연습문제']].map(([k, l]) => `<button class="${ui.progBook === k ? 'active' : ''}" data-action="p-book" data-book="${k}">${l}</button>`).join('')}</div>
   ${body}`;
@@ -481,9 +504,15 @@ function unsolvedCount(chNo = null) {
   return partnerQs(chNo).filter((q) => !ansOf(meId(), q)).length;
 }
 
-function chipsHTML(sel, action) {
+function chipsHTML(sel, action, grouped = true) {
   const cur = currentChapterNo();
-  return `<div class="week-scroll" id="chips">${chipRow((c) => `<button class="weekitem ${c.no === sel ? 'selected' : ''} ${c.no === cur ? 'now' : ''}" data-action="${action}" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(c.title)}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`)}</div>`;
+  return `<div class="week-scroll" id="chips">${chipRow((c, g) => `<button class="weekitem ${g.some((x) => x.no === sel) ? 'selected' : ''} ${g.some((x) => x.no === cur) ? 'now' : ''}" data-action="${action}" data-ch="${c.no}">${String(c.no).padStart(2, '0')}<small>${esc(groupTitle(g))}</small><em>${shortDate(c.start)}–${shortDate(c.end)}</em></button>`, grouped)}</div>`;
+}
+// 문제 탭: 묶음 뒤쪽 챕터에 이미 만든 문제가 있으면 묶지 않고 따로 보여줌 (문제 안 숨기게)
+function quizGrouped() {
+  const follow = new Set(chapters().filter((c, i, all) => sameWeek(all[i - 1], c)).map((c) => c.no));
+  if (!follow.size) return true;
+  return !Object.values(S().questions || {}).some((q) => follow.has(Number(q.chapter)));
 }
 
 function quizStats(uid, other, chNo) {
@@ -505,6 +534,7 @@ function renderQuiz() {
   const me = meId();
   const fr = friendId();
   if (ui.quizCh == null || !chapterByNo(ui.quizCh)) ui.quizCh = currentChapterNo() ?? chapters()[0]?.no;
+  if (quizGrouped()) ui.quizCh = leaderNo(ui.quizCh);
   if (ui.quizSolve) return renderSolve();
   const ch = chapterByNo(ui.quizCh);
   if (!ch) return `${head('QUIZ BANK', '문제은행')}<div class="card empty-note">챕터가 없어요.</div>`;
@@ -559,7 +589,7 @@ function renderQuiz() {
 
   return `
   ${head('QUIZ BANK', '문제은행')}
-  ${chipsHTML(ch.no, 'q-ch')}
+  ${chipsHTML(ch.no, 'q-ch', quizGrouped())}
   <div class="prac-sum">${sumCard(ms, myName(), 'c-me')}${sumCard(fs, friendName(), 'c-fr')}</div>
   <div class="booktabs">${[['make', '내 문제'], ['solve', `${esc(friendName())} 문제`], ['wrong', '오답노트']].map(([k, l]) => `<button class="${tab === k ? 'active' : ''}" data-action="q-tab" data-qtab="${k}">${l}</button>`).join('')}</div>
   ${body}`;
@@ -1584,16 +1614,19 @@ $app.addEventListener('click', async (e) => {
         break;
       case 'p-concept': {
         const i = Number(el.dataset.i);
-        const list = [...(S().progress[meId()]?.concept?.[ui.progCh] || [])];
+        const cno = Number(el.dataset.ch || ui.progCh);
+        const list = [...(S().progress[meId()]?.concept?.[cno] || [])];
         const at = list.indexOf(i);
         if (at >= 0) list.splice(at, 1); else list.push(i);
         list.sort((a, b) => a - b);
-        await store.setConcept(ui.progCh, list, at >= 0 ? null : i);
+        await store.setConcept(cno, list, at >= 0 ? null : i);
         break;
       }
       case 'p-wb': {
         const k = el.dataset.key;
-        await store.setWorkbook(ui.progCh, k, !workbookOf(meId(), ui.progCh)[k]);
+        const G = groupOf(ui.progCh);
+        const val = !G.every((c) => workbookOf(meId(), c.no)[k]);
+        for (const c of G) await store.setWorkbook(c.no, k, val);
         break;
       }
       case 's-range':
